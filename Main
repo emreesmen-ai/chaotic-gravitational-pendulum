@@ -1,1 +1,132 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.animation import FuncAnimation
+from scipy.integrate import solve_ivp
+
+# ==========================================
+# 1. PARAMETRELER VE GEOMETRİ
+# ==========================================
+L1, L2 = 1.0, 1.0  # Sarkaç kollarının uzunlukları (metre)
+m1, m2 = 1.0, 1.0  # Kütleler (kg)
+
+g0 = 9.815615      # Ortalama sabit yerçekimi ivmesi (m/s^2)
+h0 = 0.20          # Kütleçekim dalgası genliği (Görsel fark için optimize edilmiştir)
+f_gw = 1.5         # Kütleçekim dalgası frekansı (Hz)
+
+# Başlangıç Koşulları (Her iki sarkaç için de TAMAMEN AYNI)
+theta1_0 = np.pi / 2.0   # 90 derece
+theta2_0 = np.pi / 3.0   # 60 derece
+omega1_0 = 0.0          
+omega2_0 = 0.0          
+initial_state = [theta1_0, omega1_0, theta2_0, omega2_0]
+
+# Zaman Ayarları
+t_span = (0, 25)         # 25 saniyelik gözlem
+fps = 60
+t_eval = np.linspace(t_span[0], t_span[1], (t_span[1] - t_span[0]) * fps)
+
+# ==========================================
+# 2. HAREKET DENKLEMLERİ (Diferansiyel Sistem)
+# ==========================================
+def equations(t, y, has_gw=False):
+    theta1, omega1, theta2, omega2 = y
+    
+    # Hipotez Çekirdeği: Eğer sarkaç dalga altındaysa g(t) değişken, değilse sabittir.
+    g = g0 + h0 * np.cos(2 * np.pi * f_gw * t) if has_gw else g0
+    
+    delta = theta1 - theta2
+    den1 = L1 * (2 * m1 + m2 - m2 * np.cos(2 * theta1 - 2 * theta2))
+    den2 = L2 * (2 * m1 + m2 - m2 * np.cos(2 * theta1 - 2 * theta2))
+    
+    dtheta1_dt = omega1
+    domega1_dt = (-g * (2 * m1 + m2) * np.sin(theta1) - m2 * g * np.sin(theta1 - 2 * theta2) - 
+                  2 * np.sin(delta) * m2 * (omega2**2 * L2 + omega1**2 * L1 * np.cos(delta))) / den1
+                  
+    dtheta2_dt = omega2
+    domega2_dt = (2 * np.sin(delta) * (omega1**2 * L1 * (m1 + m2) + g * (m1 + m2) * np.cos(theta1) + 
+                  omega2**2 * L2 * m2 * np.cos(delta))) / den2
+                  
+    return [dtheta1_dt, domega1_dt, dtheta2_dt, domega2_dt]
+
+# ==========================================
+# 3. ÇÖZÜM VE KOORDİNAT DÖNÜŞÜMÜ
+# ==========================================
+# Sarkaç A: Normal Yerçekimi (Standart)
+sol_normal = solve_ivp(lambda t, y: equations(t, y, has_gw=False), t_span, initial_state, t_eval=t_eval, method='RK45')
+# Sarkaç B: Kütleçekim Dalgalı Uzay-Zaman
+sol_gw = solve_ivp(lambda t, y: equations(t, y, has_gw=True), t_span, initial_state, t_eval=t_eval, method='RK45')
+
+def get_coordinates(sol):
+    x1 = L1 * np.sin(sol.y[0])
+    y1 = -L1 * np.cos(sol.y[0])
+    x2 = x1 + L2 * np.sin(sol.y[2])
+    y2 = y1 - L2 * np.cos(sol.y[2])
+    return x1, y1, x2, y2
+
+x1_n, y1_n, x2_n, y2_n = get_coordinates(sol_normal)
+x1_g, y1_g, x2_g, y2_g = get_coordinates(sol_gw)
+
+# ==========================================
+# 4. CANLI KARŞILAŞTIRMA ANİMASYONU
+# ==========================================
+fig, ax = plt.subplots(figsize=(9, 9))
+max_len = L1 + L2 + 0.3
+ax.set_xlim(-max_len, max_len)
+ax.set_ylim(-max_len, max_len)
+ax.set_aspect('equal')
+ax.grid(True, linestyle=':', alpha=0.6)
+ax.set_title("Kelebek Etkisi Deneyi: Kozmik Dalga vs Sabit Uzay-Zaman", fontsize=12, fontweight='bold')
+
+# Grafikteki Sarkaç Objeleri
+line_normal, = ax.plot([], [], 'o-', lw=2, color='#1f77b4', label='Standart Sarkaç (Sabit Yerçekimi)', markersize=7)
+trace_normal, = ax.plot([], [], '-', lw=1, color='#1f77b4', alpha=0.3)
+
+line_gw, = ax.plot([], [], 'o-', lw=2, color='#d62728', label='Kozmik Sarkaç (Kütleçekim Dalgası)', markersize=7)
+trace_gw, = ax.plot([], [], '-', lw=1, color='#d62728', alpha=0.4)
+
+# Bilgi Panelleri
+time_text = ax.text(0.05, 0.95, '', transform=ax.transAxes, bbox=dict(facecolor='white', alpha=0.7))
+status_text = ax.text(0.05, 0.90, '', transform=ax.transAxes, fontweight='bold')
+ax.legend(loc='lower left')
+
+def init():
+    line_normal.set_data([], [])
+    trace_normal.set_data([], [])
+    line_gw.set_data([], [])
+    trace_gw.set_data([], [])
+    time_text.set_text('')
+    status_text.set_text('')
+    return line_normal, trace_normal, line_gw, trace_gw, time_text, status_text
+
+def update(frame):
+    # Standart Sarkaç Güncelleme
+    line_normal.set_data([0, x1_n[frame], x2_n[frame]], [0, y1_n[frame], y2_n[frame]])
+    start_trace = max(0, frame - 80)
+    trace_normal.set_data(x2_n[start_trace:frame], y2_n[start_trace:frame])
+    
+    # Kozmik Sarkaç Güncelleme
+    line_gw.set_data([0, x1_g[frame], x2_g[frame]], [0, y1_g[frame], y2_g[frame]])
+    trace_gw.set_data(x2_g[start_trace:frame], y2_g[start_trace:frame])
+    
+    # Zaman ve Durum Analizi
+    current_t = sol_normal.t[frame]
+    time_text.set_text(f"Simülasyon Süresi: {current_t:.2f} s")
+    
+    # İki sarkaç ucu arasındaki anlık mesafe (Sapma miktarı)
+    distance = np.sqrt((x2_n[frame] - x2_g[frame])**2 + (y2_n[frame] - y2_g[frame])**2)
+    
+    if distance < 0.1:
+        status_text.set_text("Durum: Yörüngeler Birebir Aynı")
+        status_text.set_color('green')
+    elif distance < 1.0:
+        status_text.set_text("Durum: Mikro Sapma Başladı (Kaos)")
+        status_text.set_color('orange')
+    else:
+        status_text.set_text("Durum: KOPMA! (Kelebek Etkisi)")
+        status_text.set_color('red')
+        
+    return line_normal, trace_normal, line_gw, trace_gw, time_text, status_text
+
+ani = FuncAnimation(fig, update, frames=len(sol_normal.t), init_func=init, blit=True, interval=1000/fps)
+plt.show()
 
